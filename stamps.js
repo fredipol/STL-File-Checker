@@ -111,19 +111,51 @@
       return {xMin:Math.min(...xs),xMax:Math.max(...xs),yMin:Math.min(...ys),yMax:Math.max(...ys),width:Math.max(...xs)-Math.min(...xs),depth:Math.max(...ys)-Math.min(...ys)};
     };
     const collar=[.5,1.0].some(z=>{
-      const loops=sectionAt(z),e=extent(loops);
+      const loops=sectionAt(z).filter(l=>l.area>=10),e=extent(loops);
       return loops.length===2&&e&&e.width>=10.4&&e.width<=11.4&&e.depth>=10.1&&e.depth<=11.3&&Math.abs((e.xMin+e.xMax)/2-xyCenter[0])<.3&&Math.abs((e.yMin+e.yMax)/2-xyCenter[1])<.3;
     });
-    const shaftLevels=[3,6,7.5],shaftMatches=shaftLevels.filter(z=>{
-      const loops=sectionAt(z),e=extent(loops);if(loops.length!==2||!e)return false;
-      const sorted=[...loops].sort((a,b)=>a.cx-b.cx),gap=sorted[1].xMin-sorted[0].xMax;
+    // Avoid exact horizontal mesh boundaries, which can join or split STL contours ambiguously.
+    const shaftLevels=[3.1,6.1,7.6],shaftResults=shaftLevels.map(z=>{
+      const loops=sectionAt(z).filter(l=>l.area>=10),e=extent(loops);
+      if(loops.length!==2||!e)return {z,ok:false,details:`${z} mm: found ${loops.length} stem sections`};
+      const sorted=[...loops].sort((a,b)=>a.cx-b.cx),gap=measureProngGap(sorted[0],sorted[1]);
       const avgX=(sorted[0].cx+sorted[1].cx)/2,avgY=(sorted[0].cy+sorted[1].cy)/2;
-      return e.width>=9.6&&e.width<=10.4&&e.depth>=9.3&&e.depth<=10.2&&
-        sorted.every(l=>l.area>=18&&l.area<=27)&&gap>=1.6&&gap<=2.4&&
+      const ok=e.width>=9.6&&e.width<=10.4&&e.depth>=9.2&&e.depth<=10.2&&
+        sorted.every(l=>l.area>=18&&l.area<=27)&&Number.isFinite(gap)&&gap>=2.80&&gap<=2.95&&
         Math.abs(avgX-xyCenter[0])<.3&&Math.abs(avgY-xyCenter[1])<.3;
-    }).length;
-    if(!collar||shaftMatches<2)return {ok:false,message:'The snap stem does not match the reference shape closely enough. Check its split tip, snap collar and 10 mm shaft in Tinkercad; the cone above the stem may be taller or steeper.'};
+      return {z,ok,details:`${z} mm section: ${e.width.toFixed(2)} × ${e.depth.toFixed(2)} mm, gap ${gap.toFixed(2)} mm, centring offset ${Math.hypot(avgX-xyCenter[0],avgY-xyCenter[1]).toFixed(2)} mm`};
+    });
+    const shaftMatches=shaftResults.filter(s=>s.ok).length;
+    if(!collar||shaftMatches<2){
+      const reasons=[];
+      if(!collar)reasons.push('the snap collar did not match');
+      if(shaftMatches<2)reasons.push(`only ${shaftMatches} of 3 shaft sections matched (${shaftResults.map(s=>s.details).join('; ')})`);
+      return {ok:false,message:`The snap stem check could not confirm the reference shape: ${reasons.join(' and ')}. Check the split tip, collar and 10 mm shaft in Tinkercad.`};
+    }
     return {ok:true};
+  }
+
+  function measureProngGap(left,right){
+    const low=Math.max(left.yMin,right.yMin),high=Math.min(left.yMax,right.yMax);
+    if(high<=low)return NaN;
+    const gaps=[];
+    // The reference gap is defined near the ends of the curved prongs, not at their midpoint.
+    for(const fraction of [.10,.15,.85,.90]){
+      const y=low+(high-low)*fraction;
+      const xsAtY=loop=>{
+        const xs=[];
+        for(let j=0;j<loop.points.length;j++){
+          const a=loop.points[j],b=loop.points[(j+1)%loop.points.length];
+          if((a[1]<=y&&b[1]>y)||(b[1]<=y&&a[1]>y))xs.push(a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]));
+        }
+        return xs;
+      };
+      const leftXs=xsAtY(left),rightXs=xsAtY(right);
+      if(leftXs.length&&rightXs.length){const gap=Math.min(...rightXs)-Math.max(...leftXs);if(gap>0)gaps.push(gap);}
+    }
+    if(!gaps.length)return NaN;
+    gaps.sort((a,b)=>a-b);
+    return gaps[Math.floor(gaps.length/2)];
   }
 
   function checkStampDisk(triangles,bounds){
@@ -206,10 +238,10 @@
   function render(){
     resultsSection.hidden=!reports.length;if(!reports.length)return;
     const count={pass:0,review:0,fail:0};reports.forEach(r=>count[r.state]++);
-    summary.innerHTML=`<span class="summary-chip"><b>${reports.length}</b> files checked</span><span class="summary-chip"><b>${count.pass}</b> passed</span><span class="summary-chip"><b>${count.review}</b> check in Cura</span><span class="summary-chip"><b>${count.fail}</b> need fixing</span>`;
+    summary.innerHTML=`<span class="summary-chip"><b>${reports.length}</b> files checked</span><span class="summary-chip"><b>${count.pass}</b> passed</span><span class="summary-chip"><b>${count.review}</b> check in TinkerCAD</span><span class="summary-chip"><b>${count.fail}</b> need fixing</span>`;
     body.innerHTML=sortedReports().map(r=>{
       const pill=r.state==='pass'?'pill-pass':r.state==='fail'?'pill-fail':'pill-review';
-      const label=r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in Cura';
+      const label=r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in TinkerCAD';
       const details=[...r.issues.map(t=>({t,type:'bad'})),...r.warnings.map(t=>({t,type:'warn'})),...r.info.map(t=>({t,type:'good'}))];
       return `<tr><td title="${esc(r.name)}">${esc(r.name)}</td><td><span class="result-pill ${pill}">${label}</span></td><td class="dimensions">${r.dims?r.dims.map(fmt).join(' × '):'—'}</td><td class="details">${details.map(d=>`<span class="detail ${d.type}"><span class="detail-icon">${d.type==='good'?'✓':d.type==='bad'?'!':'•'}</span>${esc(d.t)}</span>`).join('')}</td></tr>`;
     }).join('');
@@ -222,5 +254,5 @@
     const csv=rows.map(row=>row.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='stamp-check-report.csv';a.click();URL.revokeObjectURL(a.href);
   }
-  function reportLabel(r){return r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in Cura';}
+  function reportLabel(r){return r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in TinkerCAD';}
 })();

@@ -356,10 +356,10 @@
     resultsSection.hidden = !reports.length;
     if (!reports.length) return;
     const counts={pass:0,review:0,fail:0};reports.forEach(r=>counts[r.state]++);
-    summary.innerHTML=`<span class="summary-chip"><b>${reports.length}</b> files checked</span><span class="summary-chip"><b>${counts.pass}</b> passed</span><span class="summary-chip"><b>${counts.review}</b> check in Cura</span><span class="summary-chip"><b>${counts.fail}</b> need fixing</span>`;
+    summary.innerHTML=`<span class="summary-chip"><b>${reports.length}</b> files checked</span><span class="summary-chip"><b>${counts.pass}</b> passed</span><span class="summary-chip"><b>${counts.review}</b> check in TinkerCAD</span><span class="summary-chip"><b>${counts.fail}</b> need fixing</span>`;
     body.innerHTML=sortedReports().map(r=>{
       const pill=r.state==='pass'?'pill-pass':r.state==='fail'?'pill-fail':'pill-review';
-      const label=r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in Cura';
+      const label=r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in TinkerCAD';
       const details=[...r.issues.map(t=>({t,type:'bad'})),...r.warnings.map(t=>({t,type:'warn'})),...(r.info||[]).map(t=>({t,type:'good'}))];
       if(!details.length)details.push({t:'No issues were found by these checks. Open the file in Cura and review the preview before printing.',type:'good'});
       return `<tr><td title="${esc(r.name)}">${esc(r.name)}</td><td><span class="result-pill ${pill}">${label}</span></td><td class="dimensions">${r.dims?r.dims.map(fmt).join(' × '):'—'}</td><td class="details">${details.map(d=>`<span class="detail ${d.type}"><span class="detail-icon">${d.type==='good'?'✓':d.type==='bad'?'!':'•'}</span>${esc(d.t)}</span>`).join('')}</td></tr>`;
@@ -372,6 +372,6 @@
     const csv=rows.map(row=>row.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='stl-check-report.csv';a.click();URL.revokeObjectURL(a.href);
   }
-  function reportLabel(r){return r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in Cura';}
+  function reportLabel(r){return r.state==='pass'?'Passed checks':r.category==='integrity'?'Can’t read file':r.state==='fail'?'Needs fixing':'Check in TinkerCAD';}
   function sortedReports(){const priority={fail:0,review:1,pass:2};return reports.map((report,index)=>({report,index})).sort((a,b)=>priority[a.report.state]-priority[b.report.state]||a.index-b.index).map(item=>item.report);}
 })();
