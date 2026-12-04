@@ -17,9 +17,9 @@ The site has no build step or server dependency.
 - File readability and complete, valid triangle coordinates.
 - Maximum X width 36 mm, Y depth 36 mm, Z height 40 mm. The cone above the snap stem may be taller or steeper within this envelope.
 - Placement against z=0 with a 0.05 mm tolerance.
-- Snap stem profile checked against the reference design: split tip and snap collar, then a two-prong shaft about 10 mm across. Cross-section tolerances allow small STL differences.
+- Stem fit checks: the lowest 8 mm must fit inside an 11 mm diameter cylinder centred on the 36 mm disk, and a centred 2.6 × 20 × 6.7 mm gauge must fit without touching in at least one of the X or Y orientations.
 - Top disk checked for a 36 mm circular diameter and 4 mm straight sidewall thickness (±0.5 mm diameter and ±0.25 mm thickness tolerances).
-- Engraved top details limited to 1 mm deep, with 0.05 mm measurement tolerance.
+- Engraved top details should be 0.7–1.1 mm deep.
 - Flat bottom, stem contact area compared with the reference (about 45 mm²), clearly separate mesh sections, and a rough footprint-centre offset warning.
 
 ### Handles

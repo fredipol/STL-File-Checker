@@ -53,9 +53,8 @@
     else info.push('The stem base matches the example shape. A brim may still help it stay attached while printing.');
     if(mesh.lean>2.4)warnings.push('The model’s shape sits noticeably off-centre over its base. Check that it will stay upright in Cura.');
     if(parsed.format==='ascii'&&!parsed.solidEnded)warnings.push('The file ending looks incomplete. Cura may still open it, but re-export from Tinkercad if Cura shows a problem.');
-    const stem=checkSnapStem(parsed.triangles,mesh.bounds);
-    if(!stem.ok)issues.push(stem.message);
-    else info.push('The split snap stem, collar and shaft match the reference shape.');
+    const stem=checkStemEnvelope(parsed.triangles,mesh.bounds);
+    issues.push(...stem.issues);info.push(...stem.info);
     const disk=checkStampDisk(parsed.triangles,mesh.bounds);
     issues.push(...disk.issues);warnings.push(...disk.warnings);info.push(...disk.info);
     if(!warnings.length&&!issues.length)info.push('No issues were found by these checks. Open the file in Cura and review the preview before printing.');
@@ -102,60 +101,60 @@
     return {bounds,separateSections:separate.size,flatBase:baseArea>=Math.max(1e-8,footprint*.002),baseArea,baseRatio:footprint?baseArea/footprint:0,lean:Math.hypot(centroid[0]-center[0],centroid[1]-center[1])/denom};
   }
 
-  function checkSnapStem(triangles,bounds){
-    const xyCenter=[(bounds[0][0]+bounds[0][1])/2,(bounds[1][0]+bounds[1][1])/2],snap=Math.max(.0001,Math.hypot(bounds[0][1]-bounds[0][0],bounds[1][1]-bounds[1][0])*.00001);
-    const sectionAt=z=>sectionContours(triangles,z,snap);
-    const extent=loops=>{
-      const pts=loops.flatMap(l=>l.points);if(!pts.length)return null;
-      const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
-      return {xMin:Math.min(...xs),xMax:Math.max(...xs),yMin:Math.min(...ys),yMax:Math.max(...ys),width:Math.max(...xs)-Math.min(...xs),depth:Math.max(...ys)-Math.min(...ys)};
-    };
-    const collar=[.5,1.0].some(z=>{
-      const loops=sectionAt(z).filter(l=>l.area>=10),e=extent(loops);
-      return loops.length===2&&e&&e.width>=10.4&&e.width<=11.4&&e.depth>=10.1&&e.depth<=11.3&&Math.abs((e.xMin+e.xMax)/2-xyCenter[0])<.3&&Math.abs((e.yMin+e.yMax)/2-xyCenter[1])<.3;
-    });
-    // Avoid exact horizontal mesh boundaries, which can join or split STL contours ambiguously.
-    const shaftLevels=[3.1,6.1,7.6],shaftResults=shaftLevels.map(z=>{
-      const loops=sectionAt(z).filter(l=>l.area>=10),e=extent(loops);
-      if(loops.length!==2||!e)return {z,ok:false,details:`${z} mm: found ${loops.length} stem sections`};
-      const sorted=[...loops].sort((a,b)=>a.cx-b.cx),gap=measureProngGap(sorted[0],sorted[1]);
-      const avgX=(sorted[0].cx+sorted[1].cx)/2,avgY=(sorted[0].cy+sorted[1].cy)/2;
-      const ok=e.width>=9.6&&e.width<=10.4&&e.depth>=9.2&&e.depth<=10.2&&
-        sorted.every(l=>l.area>=18&&l.area<=27)&&Number.isFinite(gap)&&gap>=2.80&&gap<=2.95&&
-        Math.abs(avgX-xyCenter[0])<.3&&Math.abs(avgY-xyCenter[1])<.3;
-      return {z,ok,details:`${z} mm section: ${e.width.toFixed(2)} × ${e.depth.toFixed(2)} mm, gap ${gap.toFixed(2)} mm, centring offset ${Math.hypot(avgX-xyCenter[0],avgY-xyCenter[1]).toFixed(2)} mm`};
-    });
-    const shaftMatches=shaftResults.filter(s=>s.ok).length;
-    if(!collar||shaftMatches<2){
-      const reasons=[];
-      if(!collar)reasons.push('the snap collar did not match');
-      if(shaftMatches<2)reasons.push(`only ${shaftMatches} of 3 shaft sections matched (${shaftResults.map(s=>s.details).join('; ')})`);
-      return {ok:false,message:`The snap stem check could not confirm the reference shape: ${reasons.join(' and ')}. Check the split tip, collar and 10 mm shaft in Tinkercad.`};
+  function checkStemEnvelope(triangles,bounds){
+    const issues=[],info=[],center=[(bounds[0][0]+bounds[0][1])/2,(bounds[1][0]+bounds[1][1])/2];
+    const bottom=bounds[2][0],top=bottom+8,radius=5.5;
+    let widest=0;
+    for(const tri of triangles){
+      let poly=clipPolygonAtZ(tri,bottom,true);poly=clipPolygonAtZ(poly,top,false);
+      for(const p of poly)widest=Math.max(widest,2*Math.hypot(p[0]-center[0],p[1]-center[1]));
     }
-    return {ok:true};
+    if(widest>11.000001){
+      if(widest>=25)issues.push('The wide disk seems to be at the bottom of the model. It may be upside down; turn it over so the narrow stem is at the bottom.');
+      else issues.push('The narrow stem should fit inside an 11 mm circle centred under the top disk, but it does not. The stem may be too wide or off-centre. Check its size and alignment in Tinkercad.');
+    }
+    else info.push('The lowest 8 mm of the stem fits inside the 11 mm cylinder centred on the top disk.');
+
+    const halfHeight=3.35,halfThickness=1.3,halfLength=10,boxCenter=[center[0],center[1],bottom+halfHeight];
+    const orientations=[[halfThickness,halfLength,halfHeight],[halfLength,halfThickness,halfHeight]];
+    const fits=orientations.some(half=>!triangles.some(tri=>triangleIntersectsBox(tri,boxCenter,half)));
+    if(!fits)issues.push('The gap between the stem prongs is not set correctly. In Tinkercad, set the slot offset to 0.3.');
+    else info.push('The centred 2.6 × 20 × 6.7 mm gauge fits without touching in at least one orientation.');
+    return {issues,info};
   }
 
-  function measureProngGap(left,right){
-    const low=Math.max(left.yMin,right.yMin),high=Math.min(left.yMax,right.yMax);
-    if(high<=low)return NaN;
-    const gaps=[];
-    // The reference gap is defined near the ends of the curved prongs, not at their midpoint.
-    for(const fraction of [.10,.15,.85,.90]){
-      const y=low+(high-low)*fraction;
-      const xsAtY=loop=>{
-        const xs=[];
-        for(let j=0;j<loop.points.length;j++){
-          const a=loop.points[j],b=loop.points[(j+1)%loop.points.length];
-          if((a[1]<=y&&b[1]>y)||(b[1]<=y&&a[1]>y))xs.push(a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]));
-        }
-        return xs;
-      };
-      const leftXs=xsAtY(left),rightXs=xsAtY(right);
-      if(leftXs.length&&rightXs.length){const gap=Math.min(...rightXs)-Math.max(...leftXs);if(gap>0)gaps.push(gap);}
+  function clipPolygonAtZ(polygon,z,keepAbove){
+    if(!polygon.length)return [];
+    const result=[];
+    for(let i=0;i<polygon.length;i++){
+      const a=polygon[i],b=polygon[(i+1)%polygon.length],aIn=keepAbove?a[2]>=z:a[2]<=z,bIn=keepAbove?b[2]>=z:b[2]<=z;
+      if(aIn)result.push(a);
+      if(aIn!==bIn){const t=(z-a[2])/(b[2]-a[2]);result.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,z]);}
     }
-    if(!gaps.length)return NaN;
-    gaps.sort((a,b)=>a-b);
-    return gaps[Math.floor(gaps.length/2)];
+    return result;
+  }
+
+  function triangleIntersectsBox(triangle,center,half){
+    const v=triangle.map(p=>[p[0]-center[0],p[1]-center[1],p[2]-center[2]]),edges=[
+      [v[1][0]-v[0][0],v[1][1]-v[0][1],v[1][2]-v[0][2]],
+      [v[2][0]-v[1][0],v[2][1]-v[1][1],v[2][2]-v[1][2]],
+      [v[0][0]-v[2][0],v[0][1]-v[2][1],v[0][2]-v[2][2]]
+    ];
+    const axes=[[1,0,0],[0,1,0],[0,0,1],[
+      edges[0][1]*edges[1][2]-edges[0][2]*edges[1][1],
+      edges[0][2]*edges[1][0]-edges[0][0]*edges[1][2],
+      edges[0][0]*edges[1][1]-edges[0][1]*edges[1][0]
+    ]];
+    for(const e of edges){
+      axes.push([0,e[2],-e[1]],[ -e[2],0,e[0]],[e[1],-e[0],0]);
+    }
+    for(const axis of axes){
+      const length=Math.hypot(...axis);if(length<1e-12)continue;
+      const projections=v.map(p=>p[0]*axis[0]+p[1]*axis[1]+p[2]*axis[2]);
+      const min=Math.min(...projections),max=Math.max(...projections),reach=half[0]*Math.abs(axis[0])+half[1]*Math.abs(axis[1])+half[2]*Math.abs(axis[2]);
+      if(min>reach+1e-9||max< -reach-1e-9)return false;
+    }
+    return true;
   }
 
   function checkStampDisk(triangles,bounds){
@@ -196,8 +195,9 @@
     }
     if(planes.size){
       const topPlane=Math.max(...planes.keys())/100,deepestPlane=Math.min(...planes.keys())/100,engravingDepth=topPlane-deepestPlane;
-      if(engravingDepth>1.05)issues.push(`The top design is about ${engravingDepth.toFixed(2)} mm deep; engravings must not exceed 1 mm.`);
-      else info.push(`Top design depth: about ${engravingDepth.toFixed(2)} mm (maximum 1 mm).`);
+      if(engravingDepth<.7)issues.push(`The top design is about ${engravingDepth.toFixed(2)} mm deep; it should be 0.7–1.1 mm deep so the stamped design is clear.`);
+      else if(engravingDepth>1.1)issues.push(`The top design is about ${engravingDepth.toFixed(2)} mm deep; it should be 0.7–1.1 mm deep.`);
+      else info.push(`Top design depth: about ${engravingDepth.toFixed(2)} mm (required: 0.7–1.1 mm).`);
     }else warnings.push('I couldn’t measure the depth of the top design reliably. Check it in Tinkercad.');
     return {issues,warnings,info};
   }
